@@ -59,7 +59,7 @@ func _ready() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(root)
 	_mk(root, "steer_left", "<", 0.0, 1.0, 0.0, 1.0, 20, -170, 140, -50)
-	_mk(root, "steer_right", ">", 0.0, 1.0, 0.0, 1., 160, -170, 280, -50)
+	_mk(root, "steer_right", ">", 0.0, 1.0, 0.0, 1.0, 160, -170, 280, -50)
 	_mk(root, "accelerate", "GAS", 1.0, 1.0, 1.0, 1.0, -150, -170, -30, -50)
 	_mk(root, "brake", "BRK", 1.0, 1.0, 1.0, 1.0, -290, -170, -170, -50)
 	_mk(root, "nitro", "NITRO", 1.0, 1.0, 1.0, 1.0, -160, -290, -40, -190)

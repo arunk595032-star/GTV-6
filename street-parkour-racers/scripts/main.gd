@@ -381,3 +381,258 @@ func _fmt(t: float) -> String:
 	var s := int(t) % 60
 	var c := int(fmod(t, 1.0) * 10.0)
 	return str(m) + ":" + str(s).pad_zeros(2) + "." + str(c)
+
+
+func _process(delta: float) -> void:
+	if state == State.PAUSED:
+		if Input.is_action_just_pressed("pause_menu"):
+			_toggle_pause(false)
+		return
+	elif state == State.MENU:
+		menu_camera_ang += delta * 0.25
+		var radius := 130.0
+		camera.global_position = Vector3(cos(menu_camera_ang) * radius, 42.0, sin(menu_camera_ang) * radius)
+		camera.look_at(Vector3(0.0, 0.0, 0.0), Vector3.UP)
+		lap_label.text = ""
+		pos_label.text = ""
+		time_label.text = ""
+		speed_label.text = ""
+		nitro_bar.value = 0.0
+	elif state == State.COUNTDOWN:
+		countdown_time -= delta
+		if countdown_time > 0.5:
+			countdown_label.text = str(ceil(countdown_time - 0.5))
+		elif countdown_time > 0.0:
+			countdown_label.text = "GO!"
+		else:
+			countdown_label.text = ""
+			state = State.RACING
+			for r in racers:
+				r.is_racing = true
+		_apply_player_inputs()
+		for r in racers:
+			r.update(delta)
+		_follow_camera(delta, false)
+	elif state == State.RACING:
+		_apply_player_inputs()
+		for r in racers:
+			r.update(delta)
+		_update_hud()
+		_follow_camera(delta, true)
+		_check_race_end()
+	elif state == State.FINISHED:
+		_apply_coast_inputs()
+		for r in racers:
+			r.update(delta)
+		_follow_camera(delta, true)
+
+
+func _apply_player_inputs() -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	var v := player.vehicle
+	var throttle := 0.0
+	if Input.is_action_pressed("accelerate"):
+		throttle += 1.0
+	if Input.is_action_pressed("brake"):
+		throttle -= 1.0
+	v.throttle_input = throttle
+	var steer := 0.0
+	if Input.is_action_pressed("steer_left"):
+		steer -= 1.0
+	if Input.is_action_pressed("steer_right"):
+		steer += 1.0
+	v.steer_input = steer
+	v.handbrake_input = 1.0 if Input.is_action_pressed("handbrake") else 0.0
+	v.nitro_input = 1.0 if Input.is_action_pressed("nitro") else 0.0
+	if Input.is_action_just_pressed("respawn"):
+		player.respawn()
+	if Input.is_action_just_pressed("switch_vehicle"):
+		_switch_player_vehicle()
+	if Input.is_action_just_pressed("touch_toggle"):
+		touch_enabled = not touch_enabled
+		touch.set_layer_enabled(touch_enabled and state != State.MENU)
+	if Input.is_action_just_pressed("pause_menu"):
+		_toggle_pause(true)
+
+
+func _apply_coast_inputs() -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	player.vehicle.throttle_input = 0.0
+	player.vehicle.steer_input = 0.0
+	player.vehicle.handbrake_input = 0.0
+	player.vehicle.nitro_input = 0.0
+
+
+func _switch_player_vehicle() -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	var old := player.vehicle
+	var new_mode: Vehicle.Mode = Vehicle.Mode.BIKE if old.mode == Vehicle.Mode.CAR else Vehicle.Mode.CAR
+	var nv := Vehicle.new(new_mode)
+	var tr := old.global_transform
+	var vel := old.linear_velocity
+	var nit := old.nitro
+	old.get_parent().remove_child(old)
+	old.queue_free()
+	player.add_child(nv)
+	nv.global_transform = tr
+	nv.linear_velocity = vel
+	nv.nitro = nit
+	player.vehicle = nv
+
+
+func _follow_camera(delta: float, with_fov: bool) -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	var v := player.vehicle
+	var fwd := -v.global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length() < 0.01:
+		return
+	fwd = fwd.normalized()
+	var speed_ratio := clampf(v.linear_velocity.length() / Vehicle.MAX_SPEED, 0.0, 1.0)
+	var back_dist := 8.5 + speed_ratio * 3.5
+	var up_dist := 4.0 + speed_ratio * 1.5
+	var target := v.global_position - fwd * back_dist + Vector3(0.0, up_dist, 0.0)
+	var weight := 1.0 - exp(-delta * 7.0)
+	camera.global_position = camera.global_position.lerp(target, weight)
+	var look := v.global_position + fwd * 8.0 + Vector3(0.0, 1.5, 0.0)
+	camera.look_at(look, Vector3.UP)
+	if with_fov:
+		camera.fov = lerpf(camera.fov, 72.0 + speed_ratio * 16.0, weight)
+	else:
+		camera.fov = 72.0
+
+
+func _update_hud() -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	lap_label.text = "LAP " + str(mini(player.lap + 1, player.total_laps)) + "/" + str(player.total_laps)
+	time_label.text = _fmt(player.race_time)
+	var speed_kmh := int(player.vehicle.linear_velocity.length() * 3.6)
+	speed_label.text = str(speed_kmh) + " km/h"
+	nitro_bar.value = player.vehicle.nitro
+	pos_label.text = "POS " + _ordinal(_player_position())
+
+
+func _player_position() -> int:
+	var pos := 1
+	for r in racers:
+		if r == player:
+			continue
+		if r.finished and not player.finished:
+			pos += 1
+		elif r.finished and player.finished and r.finish_time < player.finish_time:
+			pos += 1
+		elif not r.finished and not player.finished:
+			if r.lap > player.lap:
+				pos += 1
+			elif r.lap == player.lap and r.passed_wp > player.passed_wp:
+				pos += 1
+	return pos
+
+
+func _ordinal(n: int) -> String:
+	var suffix := "th"
+	if n % 100 >= 11 and n % 100 <= 13:
+		suffix = "th"
+	elif n % 10 == 1:
+		suffix = "st"
+	elif n % 10 == 2:
+		suffix = "nd"
+	elif n % 10 == 3:
+		suffix = "rd"
+	return str(n) + suffix
+
+
+func _check_race_end() -> void:
+	if not player.finished:
+		return
+	for r in racers:
+		if r != player and not r.finished:
+			r.finished = true
+			r.finish_time = r.race_time + randf_range(2.0, 9.0)
+	state = State.FINISHED
+	touch.set_layer_enabled(false)
+	_show_results()
+	_save_best_if_better(player.finish_time)
+
+
+func _show_results() -> void:
+	var sorted := racers.duplicate()
+	sorted.sort_custom(func(a: Racer, b: Racer) -> bool: return a.finish_time < b.finish_time)
+	var txt := ""
+	var place := 1
+	for r in sorted:
+		txt += str(place) + ". " + r.display_name + "  " + _fmt(r.finish_time) + "\n"
+		place += 1
+	standings_label.text = txt
+	finish_time_label.text = "YOUR TIME  " + _fmt(player.finish_time)
+	finish_root.show()
+
+
+func _toggle_pause(on: bool) -> void:
+	if state == State.MENU or state == State.FINISHED:
+		return
+	if on:
+		state = State.PAUSED
+		get_tree().paused = true
+		pause_root.show()
+		touch.set_layer_enabled(false)
+	else:
+		state = State.RACING
+		get_tree().paused = false
+		pause_root.hide()
+		touch.set_layer_enabled(touch_enabled)
+
+
+func _quit_to_menu() -> void:
+	get_tree().paused = false
+	state = State.MENU
+	for r in racers:
+		if is_instance_valid(r):
+			r.queue_free()
+	racers.clear()
+	player = null
+	menu_root.show()
+	finish_root.hide()
+	pause_root.hide()
+	touch.set_layer_enabled(false)
+	countdown_label.text = ""
+
+
+func _save_best_if_better(t: float) -> void:
+	var key := _best_key()
+	if not best_times.has(key) or t < float(best_times[key]):
+		best_times[key] = t
+		_save_best()
+	best_label.text = _best_text()
+
+
+func _load_best() -> void:
+	var path := "user://best_times.json"
+	if not FileAccess.file_exists(path):
+		best_times = {}
+		return
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		best_times = {}
+		return
+	var txt := f.get_as_text()
+	f.close()
+	var parsed = JSON.parse_string(txt)
+	if parsed is Dictionary:
+		best_times = parsed
+	else:
+		best_times = {}
+
+
+func _save_best() -> void:
+	var path := "user://best_times.json"
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify(best_times))
+	f.close()
